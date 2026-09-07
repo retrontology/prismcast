@@ -1,0 +1,47 @@
+services:
+  prismcast:
+    # 2026.09.06
+    # NVIDIA GPU variant of the PrismCast compose file. Requires the NVIDIA Container Toolkit on the host
+    # (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+    # GitHub home for this project with setup instructions: https://github.com/hjdhjd/prismcast.
+    # Docker container home for this project: https://github.com/hjdhjd/prismcast/pkgs/container/prismcast.
+    image: ghcr.io/hjdhjd/prismcast:${TAG:-latest}
+    container_name: prismcast
+    hostname: prismcast
+    dns_search: ${DOMAIN:-localdomain}
+    shm_size: '2gb'
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    ports:
+      - ${HOST_PORT:-5589}:${PORT:-5589}
+      - ${HOST_VNC_PORT:-5900}:${VNC_PORT:-5900}
+      - ${HOST_NOVNC_PORT:-6080}:${NOVNC_PORT:-6080}
+      - ${HOST_HDHR_PORT:-5004}:${HDHR_PORT:-5004}
+    environment:
+      - PORT=${PORT:-5589}
+      - VNC_PORT=${VNC_PORT:-5900}
+      - NOVNC_PORT=${NOVNC_PORT:-6080}
+      - HDHR_PORT=${HDHR_PORT:-5004}
+      - DISPLAY_NUM=${DISPLAY_NUM:-99}
+      - SCREEN_WIDTH=${SCREEN_WIDTH:-1920}
+      - SCREEN_HEIGHT=${SCREEN_HEIGHT:-1080}
+      - SCREEN_DEPTH=${SCREEN_DEPTH:-24}
+      # The Container Toolkit injects the Vulkan, EGL, and NVDEC driver libraries Chrome needs.
+      - NVIDIA_DRIVER_CAPABILITIES=graphics,video,utility
+      # LIBVA_DRIVER_NAME is intentionally not set here - the container detects the NVIDIA GPU and configures the VA-API driver automatically.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:${PORT:-5589}/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    volumes:
+      - prismcast-data:/root/.prismcast
+    restart: unless-stopped
+volumes:
+  prismcast-data:

@@ -267,7 +267,11 @@ The virtual display resolution must match or exceed your configured quality pres
 
 ### GPU Acceleration
 
-The Docker image supports Intel GPU hardware acceleration for significantly lower CPU usage. If your host has an Intel GPU with Quick Sync Video support, pass the GPU device to the container:
+The Docker image supports Intel and NVIDIA GPU hardware acceleration for significantly lower CPU usage. The container auto-detects the GPU vendor and configures VA-API acceleration accordingly. When no GPU is present, the container falls back to software rendering automatically.
+
+#### Intel
+
+If your host has an Intel GPU with Quick Sync Video support, pass the GPU device to the container:
 
 ```yaml
 # In your Docker Compose file:
@@ -287,7 +291,39 @@ docker run -d \
   ghcr.io/hjdhjd/prismcast:latest
 ```
 
-The container auto-detects the GPU and configures VA-API acceleration. The default driver (`iHD`) supports Intel Gen 9 (Skylake) and newer. For older Intel hardware, set `LIBVA_DRIVER_NAME=i965`. When no GPU is present, the container falls back to software rendering automatically.
+The default driver (`iHD`) supports Intel Gen 9 (Skylake) and newer. For older Intel hardware, set `LIBVA_DRIVER_NAME=i965`. Intel GPUs accelerate both video decoding and capture encoding.
+
+#### NVIDIA
+
+NVIDIA support requires the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) installed on the host. A ready-to-use compose file is provided as [prismcast-nvidia.yaml](prismcast-nvidia.yaml). Pass the GPU to the container and grant Chrome the graphics and video driver libraries:
+
+```yaml
+# In your Docker Compose file:
+deploy:
+  resources:
+    reservations:
+      devices:
+        - driver: nvidia
+          count: all
+          capabilities: [gpu]
+environment:
+  - NVIDIA_DRIVER_CAPABILITIES=graphics,video,utility
+```
+
+Or with `docker run`:
+
+```bash
+docker run -d \
+  --name prismcast \
+  --shm-size=2g \
+  --gpus all \
+  -e NVIDIA_DRIVER_CAPABILITIES=graphics,video,utility \
+  -p 5589:5589 -p 5900:5900 -p 6080:6080 -p 5004:5004 \
+  -v prismcast-data:/root/.prismcast \
+  ghcr.io/hjdhjd/prismcast:latest
+```
+
+The container detects the GPU via `nvidia-smi` and launches Chrome on ANGLE's Vulkan backend, which talks to the NVIDIA GPU directly through the injected Vulkan driver. This hardware-accelerates page rendering, compositing, and WebGL - work that otherwise falls to the CPU-based llvmpipe software rasterizer. Video decoding and capture encoding remain in software on NVIDIA: Chrome on Linux has no NVENC path, and its VA-API decode interop requires DRI3/GBM buffer sharing that is unavailable on an NVIDIA-backed virtual display (downstream consumers like Plex can still transcode PrismCast's output with their own NVENC support). The image ships the [nvidia-vaapi-driver](https://github.com/elFarto/nvidia-vaapi-driver) preconfigured (`LIBVA_DRIVER_NAME=nvidia`, `NVD_BACKEND=direct`) so NVDEC decoding lights up automatically if a future Chrome release supports it on this configuration. Additional Chrome flags can be supplied through the `CHROME_EXTRA_FLAGS` environment variable without rebuilding the image.
 
 ### Container Environment Variables
 
@@ -302,7 +338,10 @@ The container accepts environment variables for both the virtual display and Pri
 | `SCREEN_HEIGHT` | 1080 | Virtual display height in pixels |
 | `SCREEN_DEPTH` | 24 | Virtual display color depth |
 | `NOVNC_PASSWORD` | (none) | Password for VNC/noVNC access. If unset, VNC is open without authentication. |
-| `LIBVA_DRIVER_NAME` | iHD | Intel VA-API driver. Use `i965` for pre-Skylake hardware. Only relevant when GPU is passed through. |
+| `LIBVA_DRIVER_NAME` | iHD | VA-API driver. Use `i965` for pre-Skylake Intel hardware. Automatically switched to `nvidia` when an NVIDIA GPU is detected. Only relevant when a GPU is passed through. |
+| `NVD_BACKEND` | direct | nvidia-vaapi-driver backend. Use `egl` for NVIDIA driver series older than 525. Only relevant on NVIDIA GPUs. |
+| `NVIDIA_DRIVER_CAPABILITIES` | (none) | Set to `graphics,video,utility` when passing through an NVIDIA GPU so the Container Toolkit injects the Vulkan, EGL, and NVDEC driver libraries. |
+| `CHROME_EXTRA_FLAGS` | (none) | Additional Chrome command-line flags appended at launch. A repeated flag overrides the container's default. |
 
 **PrismCast:**
 

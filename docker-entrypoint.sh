@@ -19,6 +19,21 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 export XDG_RUNTIME_DIR
 
+# NVIDIA GPU detection. The NVIDIA Container Toolkit injects nvidia-smi and the driver libraries when the container runs with --gpus, so a successful query
+# identifies an NVIDIA host. The nvidia-vaapi-driver installed in the image maps VA-API decode calls onto NVDEC; it needs LIBVA_DRIVER_NAME=nvidia (we override
+# the image's Intel iHD default, but leave any other explicitly-configured driver alone) and the direct backend for NVIDIA driver series 525 and newer
+# (overridable via NVD_BACKEND for older drivers that need the EGL backend).
+NVIDIA_GPU=""
+if command -v nvidia-smi > /dev/null 2>&1; then
+  NVIDIA_GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n 1)
+fi
+if [ -n "$NVIDIA_GPU" ]; then
+  if [ -z "$LIBVA_DRIVER_NAME" ] || [ "$LIBVA_DRIVER_NAME" = "iHD" ]; then
+    export LIBVA_DRIVER_NAME=nvidia
+  fi
+  export NVD_BACKEND=${NVD_BACKEND:-direct}
+fi
+
 # Fallback Intel VA-API driver selection. The image already pins LIBVA_DRIVER_NAME=iHD via the Dockerfile ENV, so this block only takes effect if that ENV is
 # dropped or the runtime unsets LIBVA_DRIVER_NAME. iHD is the driver for Intel Gen 9+ (Skylake and newer); override with LIBVA_DRIVER_NAME=i965 for older hardware.
 if [ -z "$LIBVA_DRIVER_NAME" ] && [ -e /dev/dri/renderD128 ]; then
@@ -38,10 +53,12 @@ echo "  VNC Port: ${VNC_PORT}"
 echo "  noVNC Port: ${NOVNC_PORT}"
 echo "  PrismCast Port: ${PORT:-5589}"
 echo "  Data Directory: ${DATA_DIR}"
-if [ -e /dev/dri/renderD128 ]; then
+if [ -n "$NVIDIA_GPU" ]; then
+  echo "  NVIDIA GPU: ${NVIDIA_GPU} (LIBVA_DRIVER_NAME=${LIBVA_DRIVER_NAME:-not set}, NVD_BACKEND=${NVD_BACKEND})"
+elif [ -e /dev/dri/renderD128 ]; then
   echo "  Intel GPU: /dev/dri/renderD128 present (LIBVA_DRIVER_NAME=${LIBVA_DRIVER_NAME:-not set})"
 else
-  echo "  Intel GPU: no DRI device found, using software rendering"
+  echo "  GPU: no GPU found, using software rendering"
 fi
 
 # Graceful shutdown handler. We terminate PrismCast first because it has its own shutdown handler that closes the browser and active streams cleanly. After
@@ -67,8 +84,9 @@ rm -f /tmp/.X${DISPLAY_NUM}-lock /tmp/.X11-unix/X${DISPLAY_NUM}
 # disables VAAPI. DISABLE_DRI3 must be exactly "false" (string) for DRI3 to stay active.
 VFBCOMMAND=""
 # Skip auto-selection on NVIDIA hosts: the LinuxServer -vfbdevice path targets Intel/AMD DRM render nodes, and binding it to an NVIDIA render node is unsupported,
-# so we leave it off here (DRINODE below can still force it explicitly when an operator knows their setup needs it).
-if [ -e /dev/dri/renderD128 ] && ! which nvidia-smi > /dev/null 2>&1; then
+# so we leave it off here (DRINODE below can still force it explicitly when an operator knows their setup needs it). Chrome on NVIDIA talks to the GPU directly
+# through EGL instead, so DRI3 framebuffer backing is not needed for acceleration.
+if [ -e /dev/dri/renderD128 ] && [ -z "$NVIDIA_GPU" ]; then
   VFBCOMMAND="-vfbdevice /dev/dri/renderD128"
 fi
 if [ -n "${DRINODE}" ]; then

@@ -83,7 +83,10 @@ RUN wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-
     && rm /tmp/google-chrome.deb \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Intel VA-API libraries for hardware-accelerated video decoding.
+# Install VA-API libraries for hardware-accelerated video decoding. Intel GPUs are served by the i965/iHD drivers. nvidia-vaapi-driver maps VA-API decode calls
+# onto NVDEC (the NVIDIA driver libraries themselves are injected at runtime by the NVIDIA Container Toolkit when run with --gpus); Chrome cannot currently use it
+# on this configuration (its VA-API interop needs DRI3/GBM buffer sharing that an NVIDIA-backed virtual display lacks), but it is configured and verified working
+# at the libva level so NVDEC decoding lights up automatically if a future Chrome release supports it.
 RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
     && apt-get update && apt-get install -y \
     libva2 \
@@ -96,15 +99,17 @@ RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firm
     libvulkan1 \
     i965-va-driver \
     intel-media-va-driver \
+    nvidia-vaapi-driver \
     vainfo \
     && rm -rf /var/lib/apt/lists/*
 
 # Install PrismCast globally from npm.
 RUN npm install -g prismcast
 
-# Create a Chrome wrapper script that passes --no-sandbox for container environments and enables Intel VA-API hardware video encoding.
-RUN printf '#!/bin/bash\nexec /usr/bin/google-chrome-stable --no-sandbox --disable-setuid-sandbox --disable-gpu-sandbox --enable-features=VaapiVideoDecoder,VaapiVideoEncoder,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks --ignore-gpu-blocklist "$@"\n' > /usr/local/bin/chrome-no-sandbox \
-    && chmod +x /usr/local/bin/chrome-no-sandbox
+# Install the Chrome wrapper script that passes --no-sandbox for container environments and enables VA-API hardware video acceleration, selecting the flag set
+# for the detected GPU vendor at launch time.
+COPY docker-chrome-wrapper.sh /usr/local/bin/chrome-no-sandbox
+RUN chmod +x /usr/local/bin/chrome-no-sandbox
 
 # Copy the startup script into the container.
 COPY docker-entrypoint.sh /usr/local/bin/
