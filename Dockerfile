@@ -103,8 +103,9 @@ RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firm
     vainfo \
     && rm -rf /var/lib/apt/lists/*
 
-# Install PrismCast globally from npm.
-RUN npm install -g prismcast
+# Install PrismCast globally from npm. PRISMCAST_VERSION pins the release so a rebuild of the same commit gives the same application version.
+ARG PRISMCAST_VERSION=latest
+RUN npm install -g prismcast@${PRISMCAST_VERSION}
 
 # Install the Chrome wrapper script that passes --no-sandbox for container environments and enables VA-API hardware video acceleration, selecting the flag set
 # for the detected GPU vendor at launch time.
